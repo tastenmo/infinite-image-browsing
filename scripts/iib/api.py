@@ -1150,8 +1150,19 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
     @app.get(api_base + "/image_exif", dependencies=[Depends(verify_secret)])
     async def image_exif(path: str):
         try:
+            conn = DataBase.get_conn()
+            has_digikam_metadata = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'digikam_metadata'"
+            ).fetchone()
+            digikam_metadata = None
+            if has_digikam_metadata:
+                row = conn.execute(
+                    "SELECT metadata FROM digikam_metadata WHERE path = ?", (os.path.normpath(path),)
+                ).fetchone()
+                if row:
+                    digikam_metadata = row[0]
             if get_video_type(path):
-                return {}
+                return {"digiKam": digikam_metadata} if digikam_metadata else {}
             with Image.open(path) as img:
                 exif_data = {}
                 try:
@@ -1163,6 +1174,8 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
 
                 info_data = {k: str(v) for k, v in img.info.items() if not k.startswith('exif')}
                 exif_data.update(info_data)
+                if digikam_metadata:
+                    exif_data["digiKam"] = digikam_metadata
 
                 return exif_data
         except Exception as e:
@@ -2054,4 +2067,3 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
 
     init_worker(_maintenance_scan_dirs)
     tlog("maintenance_worker_ready")
-

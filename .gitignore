@@ -13,11 +13,14 @@ dist/**/*
 *.spec
 out/**/*
 venv/**/*
+.venv/
 zip_temp/*.zip
 iib_db_backup
 db_migrate_temp.db
 plugins/*
 !plugins/.gitkeep
+!plugins/digikam_iib_plugin/
+plugins/digikam_iib_plugin/__pycache__/
 test_data/*
 .DS_Store
 iib_output
