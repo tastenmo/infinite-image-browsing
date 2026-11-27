@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 if importlib.util.find_spec("digikamdb"):
@@ -29,6 +29,7 @@ class FakeTag:
 def image():
     return SimpleNamespace(
         id=1,
+        abspath="/photos/image.jpg",
         album=SimpleNamespace(relativePath="/holiday", caption="Holiday"),
         tags=[
             FakeTag("Alice", {"person"}, "People/Alice"),
@@ -44,7 +45,14 @@ def image():
 
 class FakeDigiKam:
     def __init__(self, values):
-        self.images = SimpleNamespace(find=lambda path: values.get(path, []))
+        class FakeImages:
+            def __iter__(self):
+                return iter([item for matches in values.values() for item in matches])
+
+            def find(self, path):
+                return values.get(path, [])
+
+        self.images = FakeImages()
         self.tags = {1: FakeTag("Alice", {"person"}, "People/Alice"), 2: FakeTag("Bob")}
         self.session = SimpleNamespace(execute=lambda *args: [
             (1, "tagRegion", '<rect x="1" y="2" width="3" height="4"/>'),
@@ -72,7 +80,7 @@ class DigikamPluginTest(unittest.TestCase):
 
     def test_refresh_and_repeat_preserve_other_tags(self):
         dk = FakeDigiKam({"/photos/image.jpg": [image()]})
-        self.assertEqual(refresh(self.conn, dk), (1, 1))
+        self.assertEqual(refresh(self.conn, dk), (1, 1, 0))
         metadata = json.loads(self.conn.execute("SELECT metadata FROM digikam_metadata").fetchone()[0])
         self.assertEqual(metadata["persons"], ["People/Alice"])
         self.assertEqual(metadata["captions"][0]["text"], "A caption")
@@ -119,8 +127,141 @@ class DigikamPluginTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Multiple digiKam entries"):
             refresh(self.conn, FakeDigiKam({"/photos/image.jpg": [image(), image()]}))
 
+    def test_refresh_indexes_new_local_catalog_media_before_metadata(self):
+        from PIL import Image as PILImage
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "catalog-photo.png")
+            PILImage.new("RGB", (4, 4)).save(path)
+            catalog_image = image()
+            catalog_image.abspath = path
+            conn = sqlite3.connect(":memory:")
+            conn.executescript("""
+                CREATE TABLE image (id INTEGER PRIMARY KEY, path TEXT UNIQUE, exif TEXT,
+                                    exif_edited INTEGER DEFAULT 0, size INTEGER, date TEXT);
+                CREATE TABLE tag (id INTEGER PRIMARY KEY, name TEXT, score INTEGER, type TEXT,
+                                  count INTEGER, color TEXT, UNIQUE(name, type));
+                CREATE TABLE image_tag (image_id INTEGER, tag_id INTEGER, created_at TEXT,
+                                        PRIMARY KEY (image_id, tag_id));
+                CREATE TABLE global_setting (setting_json TEXT, name TEXT PRIMARY KEY,
+                                             created_time TEXT, modified_time TEXT);
+            """)
+            try:
+                matched, indexed, added = refresh(
+                    conn, FakeDigiKam({path: [catalog_image]})
+                )
+                self.assertEqual((matched, indexed, added), (1, 1, 1))
+                self.assertEqual(conn.execute("SELECT path FROM image").fetchone()[0], path)
+                self.assertEqual(conn.execute("SELECT COUNT(*) FROM digikam_metadata").fetchone()[0], 1)
+                self.assertGreater(
+                    conn.execute(
+                        "SELECT COUNT(*) FROM tag WHERE type LIKE 'digiKam %'"
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                conn.close()
+
+    def test_rebuild_keeps_digikam_tags_and_removes_generated_tags(self):
+        from scripts.iib.db import update_image_data as index_module
+
+        self.conn.execute(
+            "INSERT INTO tag VALUES (2, 'Winter', 0, 'digiKam Tag', 1, '')"
+        )
+        self.conn.execute(
+            "INSERT INTO tag VALUES (3, 'Model X', 0, 'Model', 1, '')"
+        )
+        self.conn.execute("INSERT INTO image_tag (image_id, tag_id) VALUES (1, 2)")
+        self.conn.execute("INSERT INTO image_tag (image_id, tag_id) VALUES (1, 3)")
+        with patch.object(index_module.DataBase, "get_conn", return_value=self.conn), \
+             patch.object(index_module, "update_image_data") as update:
+            index_module.rebuild_image_index([])
+
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT name FROM tag WHERE type = 'digiKam Tag'"
+            ).fetchone()[0],
+            "Winter",
+        )
+        self.assertEqual(
+            self.conn.execute(
+                "SELECT COUNT(*) FROM image_tag WHERE image_id = 1 AND tag_id = 2"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM tag WHERE type = 'Model'").fetchone()[0],
+            0,
+        )
+        self.assertEqual(
+            self.conn.execute("SELECT COUNT(*) FROM image_tag WHERE image_id = 1 AND tag_id = 3").fetchone()[0],
+            0,
+        )
+        update.assert_called_once_with(search_dirs=[], is_rebuild=True)
+
 
 class DigikamIntegrationTest(unittest.TestCase):
+    def test_browser_search_matches_live_metadata(self):
+        from contextlib import contextmanager
+
+        from plugins.digikam_iib_plugin import browser
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "photo.jpg"
+            path.write_bytes(b"image")
+            image = SimpleNamespace(
+                name="photo.jpg",
+                abspath=str(path),
+                album=SimpleNamespace(relativePath="/collection"),
+                tags=[FakeTag("Winter", hierarchical="Places/Winter")],
+                titles={"en": "Snowy landscape"},
+                captions={("en", "owner"): ("A quiet winter scene", None)},
+            )
+            catalog = SimpleNamespace(images=[image])
+
+            @contextmanager
+            def open_fake_catalog(_database):
+                yield catalog
+
+            with patch.object(browser, "open_catalog", open_fake_catalog):
+                files = browser.search_images("catalog.db", "winter")
+
+            self.assertEqual(len(files), 1)
+            self.assertEqual(files[0]["fullpath"], os.path.normpath(str(path)))
+            self.assertEqual(files[0]["digikam_db"], str(Path("catalog.db").resolve()))
+
+    def test_browser_opens_catalog_read_only(self):
+        from plugins.digikam_iib_plugin.browser import is_path_in_catalog, open_catalog
+        from sqlalchemy.exc import OperationalError
+
+        class FakeDigikam:
+            album_roots = []
+
+            def __init__(self, engine):
+                self.engine = engine
+                self.albumRoots = self.album_roots
+
+            def destroy(self):
+                pass
+
+        fake_module = ModuleType("digikamdb")
+        fake_module.Digikam = FakeDigikam
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "digikam4.db"
+            with sqlite3.connect(database) as conn:
+                conn.execute("CREATE TABLE probe (value TEXT)")
+                conn.execute("INSERT INTO probe VALUES ('readable')")
+
+            with patch.dict(sys.modules, {"digikamdb": fake_module}):
+                FakeDigikam.album_roots = [SimpleNamespace(abspath=directory)]
+                with open_catalog(database) as catalog:
+                    with catalog.engine.connect() as conn:
+                        self.assertEqual(conn.exec_driver_sql("SELECT value FROM probe").scalar(), "readable")
+                        with self.assertRaisesRegex(OperationalError, "readonly"):
+                            conn.exec_driver_sql("INSERT INTO probe VALUES ('write')")
+                self.assertTrue(is_path_in_catalog(database, Path(directory) / "image.jpg"))
+                self.assertFalse(is_path_in_catalog(database, Path(directory).parent / "outside" / "image.jpg"))
+
     def test_plugin_does_not_replace_generation_parser(self):
         from PIL import Image, PngImagePlugin
         from scripts.iib.parsers.index import parse_image_info
@@ -157,6 +298,59 @@ class DigikamIntegrationTest(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_config_and_refresh_endpoints(self):
+        from contextlib import contextmanager
+        from fastapi import FastAPI
+        from scripts.iib import api
+        from scripts.iib.db.datamodel import GlobalSetting
+
+        conn = sqlite3.connect(":memory:")
+        GlobalSetting.create_table(conn)
+        fake_sync = ModuleType("plugins.digikam_iib_plugin.sync")
+        fake_sync.refresh = lambda actual_conn, catalog: (2, 3, 7)
+        catalog = object()
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "digikam4.db"
+            database.touch()
+            app = FastAPI()
+
+            @contextmanager
+            def open_fake_catalog(path):
+                self.assertEqual(path, str(database.resolve()))
+                yield catalog
+
+            try:
+                with patch.object(api.threading, "Timer"), \
+                     patch.object(api, "init_worker"), \
+                     patch.object(api.DataBase, "get_conn", return_value=conn), \
+                     patch.object(api, "open_digikam_catalog", open_fake_catalog), \
+                     patch.dict(sys.modules, {"plugins.digikam_iib_plugin.sync": fake_sync}):
+                    api.infinite_image_browsing_api(app)
+                    config_get = next(
+                        route.endpoint for route in app.routes
+                        if getattr(route, "path", "").endswith("/digikam/config")
+                        and "GET" in getattr(route, "methods", set())
+                    )
+                    config_put = next(
+                        route.endpoint for route in app.routes
+                        if getattr(route, "path", "").endswith("/digikam/config")
+                        and "PUT" in getattr(route, "methods", set())
+                    )
+                    refresh_endpoint = next(
+                        route.endpoint for route in app.routes
+                        if getattr(route, "path", "").endswith("/digikam/refresh_index")
+                    )
+
+                    saved = config_put(SimpleNamespace(database_path=str(database)))
+                    self.assertEqual(saved["database_path"], str(database.resolve()))
+                    self.assertEqual(config_get()["database_path"], str(database.resolve()))
+                    self.assertEqual(
+                        refresh_endpoint(),
+                        {"matched": 2, "indexed": 3, "added": 7},
+                    )
+            finally:
+                conn.close()
+
 
 class DigikamFixtureTest(unittest.TestCase):
     @unittest.skipUnless(
@@ -187,7 +381,7 @@ class DigikamFixtureTest(unittest.TestCase):
                                         PRIMARY KEY (image_id, tag_id));
             """)
             conn.execute("INSERT INTO image VALUES (?, ?)", (1, img.abspath))
-            self.assertEqual(refresh(conn, dk), (1, 1))
+            self.assertEqual(refresh(conn, dk), (1, 1, 0))
             metadata = json.loads(conn.execute("SELECT metadata FROM digikam_metadata").fetchone()[0])
             self.assertTrue(metadata["titles"])
             self.assertTrue(metadata["captions"])
@@ -211,7 +405,7 @@ class DigikamFixtureTest(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                self.assertIn("1 of 1", completed.stdout)
+                self.assertIn("metadata for 1 of 1", completed.stdout)
                 with sqlite3.connect(target) as conn:
                     self.assertEqual(conn.execute("SELECT COUNT(*) FROM digikam_metadata").fetchone()[0], 1)
         finally:

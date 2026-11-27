@@ -465,11 +465,15 @@ def rebuild_image_index(search_dirs: List[str]):
         cur.execute(
             """DELETE FROM image_tag
             WHERE image_tag.tag_id IN (
-                SELECT tag.id FROM tag WHERE tag.type <> 'custom'
+                SELECT tag.id FROM tag
+                WHERE tag.type <> 'custom' AND tag.type NOT LIKE 'digiKam %'
             )
             """
         )
-        cur.execute("""DELETE FROM tag WHERE tag.type <> 'custom'""")
+        cur.execute(
+            """DELETE FROM tag
+            WHERE tag.type <> 'custom' AND tag.type NOT LIKE 'digiKam %'"""
+        )
         commit_with_retry(conn)
         update_image_data(search_dirs=search_dirs, is_rebuild=True)
 

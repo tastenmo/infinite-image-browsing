@@ -24,7 +24,7 @@ interface TabPaneBase {
 }
 
 interface OtherTabPane extends TabPaneBase {
-  type: 'global-setting' | 'tag-search' |  'batch-download' | 'workspace-snapshot' | 'random-image' | 'topic-search' | 'trend'
+  type: 'global-setting' | 'tag-search' | 'batch-download' | 'workspace-snapshot' | 'random-image' | 'topic-search' | 'trend' | 'digikam-browser'
 }
 
 export interface EmptyStartTabPane extends TabPaneBase  {

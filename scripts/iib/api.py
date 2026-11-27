@@ -83,6 +83,14 @@ import urllib.parse
 from scripts.iib.fastapi_video import range_requests_response, close_video_file_reader
 from scripts.iib.parsers.index import parse_image_info
 import scripts.iib.plugin
+from plugins.digikam_iib_plugin.browser import (
+    is_path_in_catalog as digikam_path_in_catalog,
+    open_catalog as open_digikam_catalog,
+    get_album_files as get_digikam_album_files,
+    get_albums as get_digikam_albums,
+    get_image_metadata as get_digikam_image_metadata,
+    search_images as search_digikam_images,
+)
 
 try:
     import pillow_avif
@@ -260,6 +268,7 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         ).start()
     tlog("backup_scheduled", delay=backup_delay, db=os.path.basename(db_file_path))
     api_base = kwargs.get("base") if isinstance(kwargs.get("base"), str) else DEFAULT_BASE
+    db_api_base = api_base + "/db"
     fe_public_path = kwargs.get("fe_public_path") if isinstance(kwargs.get("fe_public_path"), str) else api_base
     cache_base_dir = get_cache_dir()
 
@@ -862,8 +871,17 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         return res
 
     @app.get(api_base + "/image-thumbnail", dependencies=[Depends(verify_secret)])
-    def thumbnail(path: str, t: str, size: str = "256x256"):
-        check_path_trust(path)
+    def thumbnail(path: str, t: str, size: str = "256x256", digikam_db: Optional[str] = None):
+        if digikam_db:
+            try:
+                if not digikam_path_in_catalog(digikam_db, path):
+                    raise HTTPException(status_code=403, detail="Path is outside the selected digiKam catalog roots")
+            except HTTPException:
+                raise
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=str(e))
+        else:
+            check_path_trust(path)
         if not cache_base_dir:
             return
         width, height = _parse_thumbnail_size(size)
@@ -906,11 +924,15 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         )
 
     @app.get(api_base + "/img/{filename}", dependencies=[Depends(verify_secret)])
-    async def get_image(filename: str, path: str, t: str):
+    async def get_image(filename: str, path: str, t: str, digikam_db: Optional[str] = None):
         import mimetypes
         import urllib.parse
 
-        check_path_trust(path)
+        if digikam_db:
+            if not digikam_path_in_catalog(digikam_db, path):
+                raise HTTPException(status_code=403, detail="Path is outside the selected digiKam catalog roots")
+        else:
+            check_path_trust(path)
 
         # 验证文件名是否匹配
         actual_filename = os.path.basename(path)
@@ -947,11 +969,15 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         )
 
     @app.get(api_base + "/file", dependencies=[Depends(verify_secret)])
-    async def get_file(path: str, t: str, disposition: Optional[str] = None):
+    async def get_file(path: str, t: str, disposition: Optional[str] = None, digikam_db: Optional[str] = None):
         filename = path
         import mimetypes
 
-        check_path_trust(path)
+        if digikam_db:
+            if not digikam_path_in_catalog(digikam_db, path):
+                raise HTTPException(status_code=403, detail="Path is outside the selected digiKam catalog roots")
+        else:
+            check_path_trust(path)
         if not os.path.exists(filename):
             raise HTTPException(status_code=404)
         if not os.path.isfile(filename):
@@ -980,8 +1006,12 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         )
     
     @app.get(api_base + "/stream_video", dependencies=[Depends(verify_secret)])
-    async def stream_video(path: str, request: Request):      
-        check_path_trust(path)
+    async def stream_video(path: str, request: Request, digikam_db: Optional[str] = None):
+        if digikam_db:
+            if not digikam_path_in_catalog(digikam_db, path):
+                raise HTTPException(status_code=403, detail="Path is outside the selected digiKam catalog roots")
+        else:
+            check_path_trust(path)
         import mimetypes
         media_type, _ = mimetypes.guess_type(path)
         return range_requests_response(
@@ -989,8 +1019,12 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         )
 
     @app.get(api_base + "/video_cover", dependencies=[Depends(verify_secret)])
-    async def video_cover(path: str, mt: str):        
-        check_path_trust(path)
+    async def video_cover(path: str, mt: str, digikam_db: Optional[str] = None):
+        if digikam_db:
+            if not digikam_path_in_catalog(digikam_db, path):
+                raise HTTPException(status_code=403, detail="Path is outside the selected digiKam catalog roots")
+        else:
+            check_path_trust(path)
         if not cache_base_dir:
             return
         
@@ -1146,6 +1180,112 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
                 logger.error(f"Failed to get geninfo for {path}: {e}", stack_info=True)
                 res[path] = ""
         return res
+
+    def handle_digikam_error(error):
+        if isinstance(error, RuntimeError) and "optional 'digikam-db'" in str(error):
+            raise HTTPException(status_code=501, detail=str(error))
+        if isinstance(error, (OSError, ValueError)):
+            raise HTTPException(status_code=400, detail=str(error))
+        raise error
+
+    DIGIKAM_SETTING_NAME = "digikam_catalog"
+
+    def get_configured_digikam_database(conn):
+        setting = GlobalSetting.get_setting(conn, DIGIKAM_SETTING_NAME) or {}
+        database = setting.get("database_path") if isinstance(setting, dict) else None
+        if not database:
+            raise HTTPException(status_code=400, detail="Configure the digiKam database path in Settings first.")
+        return database
+
+    class DigikamConfigReq(BaseModel):
+        database_path: str
+
+    @app.get(db_api_base + "/digikam/config", dependencies=[Depends(verify_secret)])
+    def digikam_config():
+        conn = DataBase.get_conn()
+        setting = GlobalSetting.get_setting(conn, DIGIKAM_SETTING_NAME) or {}
+        return {
+            "database_path": setting.get("database_path", "")
+            if isinstance(setting, dict)
+            else ""
+        }
+
+    @app.put(
+        db_api_base + "/digikam/config",
+        dependencies=[Depends(verify_secret), Depends(write_permission_required)],
+    )
+    def update_digikam_config(req: DigikamConfigReq):
+        database_path = req.database_path.strip()
+        if database_path:
+            database_path = os.path.abspath(os.path.expanduser(database_path))
+            if not os.path.isfile(database_path):
+                raise HTTPException(status_code=400, detail="The digiKam database file does not exist.")
+        conn = DataBase.get_conn()
+        GlobalSetting.save_setting(
+            conn,
+            DIGIKAM_SETTING_NAME,
+            json.dumps({"database_path": database_path}),
+        )
+        return {"database_path": database_path}
+
+    @app.get(db_api_base + "/digikam/albums", dependencies=[Depends(verify_secret)])
+    def digikam_albums():
+        try:
+            database = get_configured_digikam_database(DataBase.get_conn())
+            return {"albums": get_digikam_albums(database)}
+        except Exception as e:
+            handle_digikam_error(e)
+
+    @app.get(db_api_base + "/digikam/album_files", dependencies=[Depends(verify_secret)])
+    def digikam_album_files(album_id: int):
+        try:
+            database = get_configured_digikam_database(DataBase.get_conn())
+            return {"files": get_digikam_album_files(database, album_id)}
+        except Exception as e:
+            handle_digikam_error(e)
+
+    @app.get(db_api_base + "/digikam/search", dependencies=[Depends(verify_secret)])
+    def digikam_search(query: str, limit: int = 300):
+        if not 1 <= limit <= 300:
+            raise HTTPException(status_code=400, detail="limit must be between 1 and 300")
+        try:
+            database = get_configured_digikam_database(DataBase.get_conn())
+            return {"files": search_digikam_images(database, query, limit)}
+        except Exception as e:
+            handle_digikam_error(e)
+
+    @app.get(db_api_base + "/digikam/metadata", dependencies=[Depends(verify_secret)])
+    def digikam_metadata(path: str):
+        try:
+            database = get_configured_digikam_database(DataBase.get_conn())
+            return get_digikam_image_metadata(database, path)
+        except Exception as e:
+            handle_digikam_error(e)
+
+    @app.post(
+        db_api_base + "/digikam/refresh_index",
+        dependencies=[Depends(verify_secret), Depends(write_permission_required)],
+    )
+    def refresh_digikam_index():
+        from plugins.digikam_iib_plugin.sync import refresh
+
+        conn = DataBase.get_conn()
+        try:
+            database = get_configured_digikam_database(conn)
+
+            def refresh_catalog():
+                with open_digikam_catalog(database) as dk:
+                    return refresh(conn, dk)
+
+            worker = get_worker()
+            matched, indexed, added = (
+                worker.run_with_scan_lock(refresh_catalog)
+                if worker is not None
+                else refresh_catalog()
+            )
+            return {"matched": matched, "indexed": indexed, "added": added}
+        except Exception as e:
+            handle_digikam_error(e)
 
     @app.get(api_base + "/image_exif", dependencies=[Depends(verify_secret)])
     async def image_exif(path: str):
@@ -1452,8 +1592,6 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         for path in req.paths:
             res[path] = get_top_4_media_info(path)
         return res
-
-    db_api_base = api_base + "/db"
 
     class ImportUserDataReq(BaseModel):
         data: dict

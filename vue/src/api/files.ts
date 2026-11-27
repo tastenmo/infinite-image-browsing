@@ -10,6 +10,7 @@ export interface FileNodeInfo {
   bytes: number
   fullpath: string
   is_under_scanned_path: boolean
+  digikam_db?: string
   gen_info_raw?: string
   gen_info_obj?: object
   cover_url?: string

@@ -22,11 +22,13 @@ import Sortable from 'sortablejs'
 import BackgroundMaintenanceBanner from '@/components/BackgroundMaintenanceBanner.vue'
 import ImageViewNameModal from '@/components/ImageViewNameModal.vue'
 import { createImageViewPane, MissingImageViewTagError, useImageViewStore, type ImageView } from '@/store/useImageViewStore'
+import { getDigikamAlbums, getDigikamConfig, type DigikamAlbum } from '@/api/digikam'
 
 const global = useGlobalStore()
 const imgsli = useImgSliStore()
 const workspaceSnapshot = useWorkspeaceSnapshot()
 const imageViews = useImageViewStore()
+const digikamAlbums = ref<DigikamAlbum[]>([])
 const props = defineProps<{
   tabIdx: number; paneIdx: number, popAddPathModal?: {
     path: string
@@ -38,7 +40,19 @@ onMounted(() => {
   if (props.popAddPathModal) {
     addToExtraPath(props.popAddPathModal.type, props.popAddPathModal.path)
   }
+  void loadDigikamAlbums()
 })
+
+const loadDigikamAlbums = async () => {
+  try {
+    if (!(await getDigikamConfig()).database_path) return
+    digikamAlbums.value = (await getDigikamAlbums()).albums
+      .filter(album => !!album.path)
+      .sort((a, b) => a.relative_path.localeCompare(b.relative_path))
+  } catch (error) {
+    console.error('Could not load digiKam albums for startup browser', error)
+  }
+}
 
 const sync = useSettingSync()
 
@@ -59,6 +73,7 @@ const compCnMap: Partial<Record<TabPane['type'], string>> = {
   'workspace-snapshot': t('WorkspaceSnapshot'),
   'random-image': t('randomImage'),
   'global-setting': t('globalSettings'),
+  'digikam-browser': t('digikamBrowseTitle'),
   'trend': t('trend'),
 }
 type FileTransModeIn = 'preset' | ExtraPathType
@@ -71,6 +86,7 @@ const createPane = (type: TabPane['type'], path?: string, mode?: FileTransModeIn
     case 'img-sli':
       return
     case 'global-setting':
+    case 'digikam-browser':
     case 'tag-search':
     case 'batch-download':
     case 'workspace-snapshot':
@@ -410,6 +426,9 @@ const modes = computed(() => {
 
     <!-- 实验性功能：后台静默更新索引/缩略图（默认关闭，开启后自动隐藏） -->
     <BackgroundMaintenanceBanner />
+    <a-button type="primary" ghost @click="openInCurrentTab('digikam-browser')">
+      {{ $t('digikamBrowseTitle') }}
+    </a-button>
 
     <a-alert show-icon v-if="global.conf?.enable_access_control && !global.dontShowAgain">
       <template #message>
@@ -488,9 +507,14 @@ const modes = computed(() => {
               </template>
             </li>
           </actionContextMenu>
+          <li v-for="album in digikamAlbums" :key="`digikam-walk-${album.id}`" class="item"
+            :title="album.path"
+            @click.prevent="openInCurrentTab('local', album.path, 'walk')">
+            <span class="text line-clamp-2">{{ t('digikamAlbumPrefix') }}{{ album.relative_path || album.name }}</span>
+          </li>
         </ul>
       </div>
-      <div class="feature-item" v-if="global.quickMovePaths.length">
+      <div class="feature-item" v-if="global.quickMovePaths.length || digikamAlbums.length">
         <div class="feature-head">
           <h2>{{ $t('launchFromNormalAndFixed') }}</h2>
           <AButton type="text" size="small"
@@ -543,6 +567,11 @@ const modes = computed(() => {
               </template>
             </li>
           </actionContextMenu>
+          <li v-for="album in digikamAlbums" :key="`digikam-fixed-${album.id}`" class="item"
+            :title="album.path"
+            @click.prevent="editingBlock !== 'normalFixed' && openInCurrentTab('local', album.path, 'scanned-fixed')">
+            <span class="text line-clamp-2"><span class="fixed">digiKam</span>{{ album.relative_path || album.name }}</span>
+          </li>
         </ul>
       </div>
       <div class="feature-item" v-if="viewItems.length">

@@ -20,7 +20,7 @@ import threading
 import time
 from contextlib import closing
 from datetime import datetime
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, TypeVar
 
 from scripts.iib.db.datamodel import DataBase, Folder
 from scripts.iib.logger import logger
@@ -47,6 +47,7 @@ _THUMB_MAX_TRIES = 3
 _THUMB_CACHE_MAX_MB_DEFAULT = 2048
 _THUMB_CAP_RECHECK_SEC = 900.0  # 已达到软上限后，每 15 分钟重算一次缓存体积（容忍外部清理）
 _EXPIRED_CACHE_TTL = 15.0  # basic_info / expired_dirs 的过期目录缓存
+_T = TypeVar("_T")
 _INDEX_POLL_DEFAULT = 90.0
 _INDEX_DELAY_DEFAULT = 20.0
 _PROGRESS_LOG_INTERVAL = 5.0
@@ -450,6 +451,11 @@ class IndexWorker:
         return self._dirty_dirs(conn, force=False)
 
     # ------------------------------------------------------------------ scanning
+
+    def run_with_scan_lock(self, operation: Callable[[], _T]) -> _T:
+        """Run an external index operation without overlapping the scan worker."""
+        with self._scan_lock:
+            return operation()
 
     def run_blocking(self, dirs: Optional[List[str]] = None) -> dict:
         """同步跑完一轮扫描，返回 stats（供旧 /db/update_image_data 兼容）。

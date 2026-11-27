@@ -20,7 +20,7 @@
 | StableSwarmUI          | Supported    |  Built-in    |
 | Invoke.AI          | Supported    |  Built-in    |
 | Pixiv                  | Supported        |  [pixiv_iib_plugin](https://github.com/zanllp/pixiv_iib_plugin) |
-| digiKam (SQLite catalog) | Read-only metadata | [digiKam plugin](./plugins/digikam_iib_plugin/README.md) |
+| digiKam (SQLite catalog) | Read-only browsing, search, and metadata | [digiKam integration](./plugins/digikam_iib_plugin/README.md) |
 
 If you would like to support more software, please refer to: [parsers](https://github.com/zanllp/sd-webui-infinite-image-browsing/tree/main/scripts/iib/parsers) or [pixiv_iib_plugin](https://github.com/zanllp/pixiv_iib_plugin)
 

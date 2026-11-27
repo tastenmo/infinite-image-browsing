@@ -4,25 +4,27 @@ import { uniqBy } from 'lodash-es'
 import { isTauri } from './env'
 
 const encode = encodeURIComponent
+const digikamQuery = (file: FileNodeInfo) =>
+  file.digikam_db ? `&digikam_db=${encode(file.digikam_db)}` : ''
 export const toRawFileUrl = (file: FileNodeInfo, download = false) =>
-  `${apiBase.value}/file?path=${encode(file.fullpath)}&t=${encode(file.date)}${download ? `&disposition=${encode(file.name)}` : ''
+  `${apiBase.value}/file?path=${encode(file.fullpath)}&t=${encode(file.date)}${digikamQuery(file)}${download ? `&disposition=${encode(file.name)}` : ''
   }`
 
 export const toImageUrl = (file: FileNodeInfo) => {
-  return `${apiBase.value}/img/${encode(file.name)}?path=${encode(file.fullpath)}&t=${encode(file.date)}`
+  return `${apiBase.value}/img/${encode(file.name)}?path=${encode(file.fullpath)}&t=${encode(file.date)}${digikamQuery(file)}`
 }
 
 export const toImageThumbnailUrl = (file: FileNodeInfo, size: string = '512x512') => {
   return `${apiBase.value}/image-thumbnail?path=${encode(file.fullpath)}&size=${size}&t=${encode(
     file.date
-  )}`
+  )}${digikamQuery(file)}`
 }
 
 export const toStreamVideoUrl = (file: FileNodeInfo) =>
-  `${apiBase.value}/stream_video?path=${encode(file.fullpath)}`
+  `${apiBase.value}/stream_video?path=${encode(file.fullpath)}${file.digikam_db ? `&digikam_db=${encode(file.digikam_db)}` : ''}`
 
 export const toVideoCoverUrl = (file: FileNodeInfo) =>
-  (isTauri ? '' : parent.document.location.origin) + `${apiBase.value}/video_cover?path=${encode(file.fullpath)}&mt=${encode(file.date)}`
+  (isTauri ? '' : parent.document.location.origin) + `${apiBase.value}/video_cover?path=${encode(file.fullpath)}&mt=${encode(file.date)}${file.digikam_db ? `&digikam_db=${encode(file.digikam_db)}` : ''}`
 
 export type FileTransferData = {
   path: string[]

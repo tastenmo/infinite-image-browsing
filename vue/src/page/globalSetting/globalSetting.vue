@@ -13,6 +13,7 @@ import { isTauri } from '@/util/env'
 import ImageSetting from './ImageSetting.vue'
 import AutoTagSettings from './AutoTagSettings.vue'
 import DataBackupSettings from './DataBackupSettings.vue'
+import DigikamSettings from './DigikamSettings.vue'
 import { openRebuildImageIndexModal } from '@/components/functionalCallableComp'
 import { Dict } from '@/util'
 import { message } from 'ant-design-vue'
@@ -204,6 +205,9 @@ const presetShortcutGroups = computed(() => ([
           {{ backgroundMaintenanceSettings.index ? $t('backgroundMaintenanceEnabled') : $t('backgroundMaintenanceDisabled') }}
         </span>
       </a-form-item>
+
+      <h2>{{ $t('digikamSettingsTitle') }}</h2>
+      <DigikamSettings />
 
       <h2>{{ t('dataBackupTitle') }}</h2>
       <DataBackupSettings />
