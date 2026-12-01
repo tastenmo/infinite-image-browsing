@@ -99,12 +99,14 @@ def _refresh_file_meta_only(conn, img: DbImg, file_path: str) -> None:
 
 
 def _remove_stale_auto_tags(conn, image_id: int) -> None:
-    """文件内容变更后重新解析前，先清掉该图旧的自动标签（custom 标签保留）。"""
+    """Clear generated index tags while preserving user, digiKam and AI tags."""
+    from scripts.iib.ai_results import AI_TAG_TYPES
     with closing(conn.cursor()) as cur:
         cur.execute(
             """DELETE FROM image_tag WHERE image_id = ?
-            AND tag_id IN (SELECT id FROM tag WHERE type <> 'custom')""",
-            (image_id,),
+            AND tag_id IN (SELECT id FROM tag WHERE type <> 'custom'
+                           AND type NOT LIKE 'digiKam %' AND type NOT IN (?, ?, ?))""",
+            (image_id, *AI_TAG_TYPES),
         )
 
 
@@ -157,6 +159,8 @@ def build_single_img_idx(conn, file_path, is_rebuild, safe_save_img_tag, on_new_
         img.save(conn)
         _notify_new_image(on_new_image, file_path)
 
+    from scripts.iib.ai_results import restore_result_tags
+    restore_result_tags(conn, file_path)
     if not parsed_params:
         return True
     meta = parsed_params.meta
@@ -460,6 +464,7 @@ def add_image_data_single(file_path):
 
 
 def rebuild_image_index(search_dirs: List[str]):
+    from scripts.iib.ai_results import AI_TAG_TYPES
     conn = DataBase.get_conn()
     with closing(conn.cursor()) as cur:
         cur.execute(
@@ -467,12 +472,16 @@ def rebuild_image_index(search_dirs: List[str]):
             WHERE image_tag.tag_id IN (
                 SELECT tag.id FROM tag
                 WHERE tag.type <> 'custom' AND tag.type NOT LIKE 'digiKam %'
+                  AND tag.type NOT IN (?, ?, ?)
             )
-            """
+            """,
+            AI_TAG_TYPES,
         )
         cur.execute(
             """DELETE FROM tag
-            WHERE tag.type <> 'custom' AND tag.type NOT LIKE 'digiKam %'"""
+            WHERE tag.type <> 'custom' AND tag.type NOT LIKE 'digiKam %'
+              AND tag.type NOT IN (?, ?, ?)""",
+            AI_TAG_TYPES,
         )
         commit_with_retry(conn)
         update_image_data(search_dirs=search_dirs, is_rebuild=True)

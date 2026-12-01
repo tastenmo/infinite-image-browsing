@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import fileItemCell from '@/components/FileItem.vue'
 import { RecycleScroller } from '@/components/recycleScroller'
@@ -387,7 +388,9 @@ const { onClearAllSelected, onSelectAll, onReverseSelect } = useKeepMultiSelect(
     />
     <div v-if="showIndexStaleHint && !fromView" class="index-stale-hint">{{ $t('indexStaleHint') }}</div>
     <MultiSelectKeep :show="!!multiSelectedIdxs.length || g.keepMultiSelect" @clear-all-selected="onClearAllSelected"
-      @select-all="onSelectAll" @reverse-select="onReverseSelect" />
+      @select-all="onSelectAll" @reverse-select="onReverseSelect">
+      <LocalAiPanel :paths="multiSelectedIdxs.map(idx => images[idx]).filter(file => file?.type === 'file').map(file => file.fullpath)" />
+    </MultiSelectKeep>
     <div v-if="fromView" class="search-bar last actions view-mode-bar">
       <a-button type="text" size="small" @click="showSearchFilters = !showSearchFilters">
         <template #icon><FilterOutlined /></template>

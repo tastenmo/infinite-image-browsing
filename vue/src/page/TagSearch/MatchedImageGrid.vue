@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import fileItemCell from '@/components/FileItem.vue'
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
 import { RecycleScroller } from '@/components/recycleScroller'
 import FullscreenPreview from '@/page/fileTransfer/FullscreenPreview.vue'
 import { getImagesByTags, type MatchImageByTagsReq } from '@/api/db'
@@ -127,7 +128,9 @@ const onTiktokViewClick = () => {
   <div class="container" ref="stackViewEl">
     
     <MultiSelectKeep :show="!!multiSelectedIdxs.length || g.keepMultiSelect" 
-      @clear-all-selected="onClearAllSelected" @select-all="onSelectAll" @reverse-select="onReverseSelect"/>
+      @clear-all-selected="onClearAllSelected" @select-all="onSelectAll" @reverse-select="onReverseSelect">
+      <LocalAiPanel :paths="multiSelectedIdxs.map(idx => images[idx]).filter(file => file?.type === 'file').map(file => file.fullpath)" />
+    </MultiSelectKeep>
     <ASpin size="large" :spinning="!queue.isIdle">
       <AModal v-model:visible="showGenInfo" width="70vw" mask-closable @ok="showGenInfo = false">
         <template #cancelText />

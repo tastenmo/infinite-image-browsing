@@ -32,6 +32,7 @@ const onKeepClick = () => {
     <div v-else>
       <a-button size="small" type="primary" @click="onKeepClick">{{ $t('keep-multi-selected') }}</a-button>
     </div>
+    <slot />
   </div>
 </template>
 <style lang="scss" scoped>

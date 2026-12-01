@@ -121,6 +121,11 @@ class DataBase:
             TopicTitleCache.create_table(conn)
             TopicClusterCache.create_table(conn)
             UserTagPending.create_table(conn)
+            from scripts.iib.ai_results import (
+                backfill_search_tags, create_table as create_ai_result_table,
+            )
+            create_ai_result_table(conn)
+            backfill_search_tags(conn)
         finally:
             conn.commit()
         clz.num += 1
@@ -341,20 +346,41 @@ class Image:
         with closing(conn.cursor()) as cur:
             params = []
             where_clauses = []
+            ai_results_table_exists = cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_result'"
+            ).fetchone() is not None
             if regexp:
                 if path_only:
                     where_clauses.append("(path REGEXP ?)")
                     params.append(regexp)
                 else:
-                    where_clauses.append("((exif REGEXP ?) OR (path REGEXP ?))")
-                    params.extend((regexp, regexp))
+                    if ai_results_table_exists:
+                        where_clauses.append("""((exif REGEXP ?) OR (path REGEXP ?) OR EXISTS (
+                            SELECT 1 FROM ai_result
+                            WHERE ai_result.path = image.path
+                              AND ai_result.task IN ('caption', 'score')
+                              AND ai_result.value_json REGEXP ?
+                        ))""")
+                        params.extend((regexp, regexp, regexp))
+                    else:
+                        where_clauses.append("((exif REGEXP ?) OR (path REGEXP ?))")
+                        params.extend((regexp, regexp))
             else:
                 if path_only:
                     where_clauses.append("(path LIKE ?)")
                     params.append(f"%{substring}%")
                 else:
-                    where_clauses.append("(path LIKE ? OR exif LIKE ?)")
-                    params.extend((f"%{substring}%", f"%{substring}%"))
+                    if ai_results_table_exists:
+                        where_clauses.append("""(path LIKE ? OR exif LIKE ? OR EXISTS (
+                            SELECT 1 FROM ai_result
+                            WHERE ai_result.path = image.path
+                              AND ai_result.task IN ('caption', 'score')
+                              AND ai_result.value_json LIKE ?
+                        ))""")
+                        params.extend((f"%{substring}%", f"%{substring}%", f"%{substring}%"))
+                    else:
+                        where_clauses.append("(path LIKE ? OR exif LIKE ?)")
+                        params.extend((f"%{substring}%", f"%{substring}%"))
             cursor_clause = page_cursor_clause(cursor, params)
             if cursor_clause:
                 where_clauses.append(cursor_clause)
@@ -1601,4 +1627,3 @@ class GlobalSetting:
             for row in rows:
                 settings[row[1]] = json.loads(row[0])
             return settings
-

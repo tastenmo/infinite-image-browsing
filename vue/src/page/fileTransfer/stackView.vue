@@ -28,6 +28,7 @@ import { openFolder, flattenFolder } from '@/api'
 import { sortMethods } from './fileSort'
 import { isTauri } from '@/util/env'
 import MultiSelectKeep from '@/components/MultiSelectKeep.vue'
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
 import { openSmartOrganizeConfig } from '@/util/smartOrganize'
 import { Modal, message } from 'ant-design-vue'
 import { t } from '@/i18n'
@@ -246,7 +247,9 @@ onMounted(() => {
   <ASpin :spinning="spinning" size="large">
     <MultiSelectKeep :show="global.keepMultiSelect || !!multiSelectedIdxs.length"
        @clear-all-selected="onClearAllSelected" @select-all="onSelectAll"
-      @reverse-select="onReverseSelect" />
+      @reverse-select="onReverseSelect">
+      <LocalAiPanel :paths="multiSelectedIdxs.map(idx => sortedFiles[idx]).filter(file => file?.type === 'file').map(file => file.fullpath)" />
+    </MultiSelectKeep>
     <ASelect style="display: none"></ASelect>
 
     <div ref="stackViewEl" @dragover.prevent @drop.prevent="onDrop($event)" class="container">

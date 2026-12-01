@@ -2,6 +2,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import FileItem from '@/components/FileItem.vue'
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
+import { getAiResults } from '@/api/localAi'
 import { getDigikamAlbumFiles, getDigikamAlbums, getDigikamConfig, getDigikamMetadata, searchDigikam, type DigikamAlbum } from '@/api/digikam'
 import type { FileNodeInfo } from '@/api/files'
 import { toImageUrl } from '@/util/file'
@@ -16,6 +18,8 @@ const loading = ref(false)
 const metadataLoading = ref(false)
 const selectedMetadata = ref<Record<string, unknown>>()
 const selectedPath = ref('')
+const selectedPaths = ref<string[]>([])
+const aiResults = ref<unknown[]>([])
 const catalogReady = computed(() => !!configuredDatabase.value)
 
 const sortedAlbums = computed(() =>
@@ -32,6 +36,7 @@ const loadAlbums = async () => {
     const result = await getDigikamAlbums()
     albums.value = result.albums
     files.value = []
+    selectedPaths.value = []
     selectedMetadata.value = undefined
     selectedPath.value = ''
     albumId.value = undefined
@@ -52,6 +57,7 @@ const loadAlbumFiles = async (id: number) => {
   try {
     const result = await getDigikamAlbumFiles(id)
     files.value = result.files
+    selectedPaths.value = []
     selectedMetadata.value = undefined
     selectedPath.value = ''
   } catch (error) {
@@ -68,12 +74,26 @@ const runSearch = async () => {
     albumId.value = undefined
     const result = await searchDigikam(query.value.trim())
     files.value = result.files
+    selectedPaths.value = []
     selectedMetadata.value = undefined
+    aiResults.value = []
     selectedPath.value = ''
   } catch (error) {
     console.error('Could not search digiKam catalog', error)
   } finally {
     loading.value = false
+  }
+}
+
+const refreshAiResults = async () => {
+  const path = selectedPath.value
+  if (!path) return
+  try {
+    const results = await getAiResults(path)
+    if (selectedPath.value === path) aiResults.value = results
+  } catch (error) {
+    console.error('Could not load local AI results', error)
+    message.error(t('localAiLoadError'))
   }
 }
 
@@ -85,6 +105,7 @@ const loadMetadata = async (_event: MouseEvent, file: FileNodeInfo) => {
   try {
     const metadata = await getDigikamMetadata(file.fullpath)
     if (selectedPath.value === file.fullpath) selectedMetadata.value = metadata
+    await refreshAiResults()
   } catch (error) {
     console.error('Could not load digiKam metadata', error)
   } finally {
@@ -117,15 +138,20 @@ onMounted(async () => {
       />
       <a-input-search v-model:value="query" :disabled="!catalogReady" :placeholder="$t('digikamSearchPlaceholder')" @search="runSearch" />
       <a-button :disabled="!catalogReady" :loading="loading" @click="loadAlbums">{{ $t('digikamReloadCatalog') }}</a-button>
+      <LocalAiPanel :paths="selectedPaths.length ? selectedPaths : selectedPath ? [selectedPath] : []" @completed="refreshAiResults" />
+      <LocalAiPanel v-if="albumId" :album-id="albumId" @completed="refreshAiResults" />
     </div>
     <div class="read-only-note">
       {{ $t('digikamReadOnlyNotice') }} {{ $t('digikamSearchLimitNotice') }}
     </div>
     <div class="content">
       <div class="files" v-if="!loading">
+        <div v-for="(file, idx) in files" :key="file.fullpath">
+        <a-checkbox :checked="selectedPaths.includes(file.fullpath)"
+          @change="event => selectedPaths = event.target.checked
+            ? [...selectedPaths, file.fullpath]
+            : selectedPaths.filter(path => path !== file.fullpath)">{{ $t('localAiSelect') }}</a-checkbox>
         <FileItem
-          v-for="(file, idx) in files"
-          :key="file.fullpath"
           :idx="idx"
           :file="file"
           :cell-width="220"
@@ -133,6 +159,7 @@ onMounted(async () => {
           :enable-right-click-menu="false"
           @file-item-click="loadMetadata"
         />
+        </div>
         <a-empty v-if="!files.length" :description="$t('digikamNoMedia')" />
       </div>
       <a-spin v-else class="loading" />
@@ -141,6 +168,8 @@ onMounted(async () => {
           <div class="metadata-path">{{ selectedPath }}</div>
           <a-spin v-if="metadataLoading" />
           <pre v-else>{{ JSON.stringify(selectedMetadata, null, 2) }}</pre>
+          <h3>{{ $t('localAiResults') }}</h3>
+          <pre>{{ JSON.stringify(aiResults, null, 2) }}</pre>
         </template>
         <a-empty v-else :description="$t('digikamSelectFile')" />
       </aside>

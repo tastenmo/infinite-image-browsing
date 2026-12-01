@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import fileItemCell from '@/components/FileItem.vue'
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
 import { RecycleScroller } from '@/components/recycleScroller'
 import FullscreenPreview from '@/page/fileTransfer/FullscreenPreview.vue'
 import { nextTick, watch, reactive } from 'vue'
@@ -118,7 +119,9 @@ const onTiktokViewClick = () => {
       @clear-all-selected="onClearAllSelected"
       @select-all="onSelectAll"
       @reverse-select="onReverseSelect"
-    />
+    >
+      <LocalAiPanel :paths="multiSelectedIdxs.map(idx => images[idx]).filter(file => file?.type === 'file').map(file => file.fullpath)" />
+    </MultiSelectKeep>
     <ASpin size="large" :spinning="!queue.isIdle || iter.loading">
       <AModal v-model:visible="showGenInfo" width="70vw" mask-closable @ok="showGenInfo = false">
         <template #cancelText />
@@ -254,5 +257,4 @@ const onTiktokViewClick = () => {
   pointer-events: none;
 }
 </style>
-
 

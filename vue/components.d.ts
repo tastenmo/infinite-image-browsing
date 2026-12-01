@@ -63,6 +63,7 @@ declare module 'vue' {
     ImageViewNameModal: typeof import('./src/components/ImageViewNameModal.vue')['default']
     IndexStatusIndicator: typeof import('./src/components/IndexStatusIndicator.vue')['default']
     KvPairEditor: typeof import('./src/components/KvPairEditor.vue')['default']
+    LocalAiPanel: typeof import('./src/components/LocalAiPanel.vue')['default']
     MultiSelectKeep: typeof import('./src/components/MultiSelectKeep.vue')['default']
     NumInput: typeof import('./src/components/numInput.vue')['default']
     OrganizeJobsPanel: typeof import('./src/components/OrganizeJobsPanel.vue')['default']

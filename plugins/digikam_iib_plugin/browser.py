@@ -94,6 +94,34 @@ def search_images(database, query, limit=300):
     if not needle:
         return []
 
+    ai_search_values = {}
+    try:
+        from scripts.iib.db.datamodel import DataBase
+        conn = DataBase.get_conn()
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_result'"
+        ).fetchone():
+            import json
+            for path, task, value_json in conn.execute(
+                "SELECT path, task, value_json FROM ai_result WHERE task IN ('caption', 'score')"
+            ):
+                try:
+                    value = json.loads(value_json)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                values = ai_search_values.setdefault(path, [])
+                if task == "caption" and isinstance(value, str):
+                    values.append(value)
+                elif task == "score" and isinstance(value, dict):
+                    if value.get("score") is not None:
+                        values.append(str(value["score"]))
+                    if value.get("stars") is not None:
+                        values.append(str(value["stars"]))
+                        values.append("{} star".format(value["stars"]))
+                        values.append("{} stars".format(value["stars"]))
+    except Exception:
+        ai_search_values = {}
+
     files = []
     with open_catalog(database) as dk:
         for image in dk.images:
@@ -107,6 +135,7 @@ def search_images(database, query, limit=300):
                 *(tag.hierarchicalname() for tag in image.tags),
                 *image.titles.values(),
                 *(caption[0] for caption in image.captions.values()),
+                *ai_search_values.get(os.path.normpath(path), []),
             ]
             if any(needle in str(value).casefold() for value in searchable if value):
                 info = _file_record(image, database)
@@ -117,7 +146,7 @@ def search_images(database, query, limit=300):
     return files
 
 
-def get_image_metadata(database, path):
+def get_image_metadata(database, path, *, allow_missing=False):
     normalized_path = os.path.normpath(path)
     with open_catalog(database) as dk:
         from plugins.digikam_iib_plugin.sync import _metadata
@@ -126,6 +155,8 @@ def get_image_metadata(database, path):
         if len(matches) > 1:
             raise ValueError(f"Multiple digiKam entries match {normalized_path!r}.")
         if not matches:
+            if allow_missing:
+                return None
             raise ValueError(f"Image is not present in the digiKam database: {normalized_path}")
         return _metadata(dk, matches[0])
 

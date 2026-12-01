@@ -38,6 +38,7 @@ def image():
             FakeTag("Pick Label Accepted", {"internalTag"}),
         ],
         information=SimpleNamespace(rating=4),
+        position=(48.1234, -5.6789, 15.0),
         titles={"en": "Sunset"},
         captions={("en", "Alice"): ("A caption", None)},
     )
@@ -88,9 +89,17 @@ class DigikamPluginTest(unittest.TestCase):
         self.assertEqual(metadata["faces"][1]["person"], "Bob")
         self.assertEqual(metadata["color_label"], "Red")
         self.assertEqual(metadata["pick_label"], "Accepted")
+        self.assertEqual(metadata["position"], {"latitude": 48.1234, "longitude": -5.6789, "altitude": 15.0})
         refresh(self.conn, dk)
         self.assertEqual(self.conn.execute("SELECT count FROM tag WHERE type = 'digiKam Rating'").fetchone()[0], 1)
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM image_tag WHERE tag_id = 1").fetchone()[0], 1)
+
+    def test_metadata_without_position(self):
+        catalog_image = image()
+        catalog_image.position = None
+        refresh(self.conn, FakeDigiKam({"/photos/image.jpg": [catalog_image]}))
+        metadata = json.loads(self.conn.execute("SELECT metadata FROM digikam_metadata").fetchone()[0])
+        self.assertIsNone(metadata["position"])
 
     def test_no_matches_does_not_remove_existing_metadata(self):
         refresh(self.conn, FakeDigiKam({"/photos/image.jpg": [image()]}))
@@ -101,6 +110,15 @@ class DigikamPluginTest(unittest.TestCase):
     def test_rejects_bad_regions(self):
         with self.assertRaises(ValueError):
             _region('<rect x="1" y="2" width="0" height="4"/>')
+
+    def test_unconfirmed_face_is_not_identified(self):
+        dk = FakeDigiKam({"/photos/image.jpg": [image()]})
+        dk.tags[3] = FakeTag("Unknown", {"person", "unknownPerson"})
+        dk.session.execute = lambda *args: [(3, "tagRegion", '<rect x="1" y="2" width="3" height="4"/>')]
+        refresh(self.conn, dk)
+        metadata = json.loads(self.conn.execute("SELECT metadata FROM digikam_metadata").fetchone()[0])
+        self.assertNotIn("Unknown", metadata["persons"])
+        self.assertFalse(metadata["faces"][0]["confirmed"])
 
     def test_failed_refresh_leaves_previous_metadata_intact(self):
         refresh(self.conn, FakeDigiKam({"/photos/image.jpg": [image()]}))

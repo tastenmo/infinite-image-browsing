@@ -73,6 +73,7 @@ from scripts.iib.db.update_image_data import update_image_data, rebuild_image_in
 from scripts.iib.topic_cluster import mount_topic_cluster_routes
 from scripts.iib.tag_graph import mount_tag_graph_routes
 from scripts.iib.organize_files import mount_organize_routes
+from scripts.iib.ai_jobs import mount_ai_routes
 from scripts.iib.trend import mount_trend_routes
 from scripts.iib.index_worker import default_status, get_worker, init_worker
 from scripts.iib.logger import logger
@@ -430,6 +431,11 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
             is_path_under_parents(p, parents) for p in (path, os.path.normpath(path))
         ):
             raise HTTPException(status_code=403)
+
+    def check_ai_write_trust(path: str):
+        if not is_api_writeable:
+            raise HTTPException(status_code=403, detail="Write permission is required")
+        check_write_trust(path)
 
     def filter_allowed_files(files: List[FileInfoDict]):
         return [x for x in files if is_path_trusted(x["fullpath"])]
@@ -1196,6 +1202,39 @@ def infinite_image_browsing_api(app: FastAPI, **kwargs):
         if not database:
             raise HTTPException(status_code=400, detail="Configure the digiKam database path in Settings first.")
         return database
+
+    def ai_album_paths(album_id, recursive):
+        database = get_configured_digikam_database(DataBase.get_conn())
+        albums = get_digikam_albums(database)
+        album = next((item for item in albums if item["id"] == album_id), None)
+        if album is None:
+            raise HTTPException(status_code=404, detail="digiKam album not found")
+        root = os.path.normcase(os.path.normpath(album["path"]))
+        selected = [album]
+        if recursive:
+            for candidate in albums:
+                path = os.path.normcase(os.path.normpath(candidate["path"]))
+                try:
+                    if candidate["id"] != album_id and os.path.commonpath((root, path)) == root:
+                        selected.append(candidate)
+                except ValueError:
+                    continue
+        return [
+            file["fullpath"]
+            for item in selected for file in get_digikam_album_files(database, item["id"])
+        ]
+
+    def ai_catalog_metadata(conn, path):
+        setting = GlobalSetting.get_setting(conn, DIGIKAM_SETTING_NAME) or {}
+        database = setting.get("database_path") if isinstance(setting, dict) else None
+        if not database or not digikam_path_in_catalog(database, path):
+            return None
+        return get_digikam_image_metadata(database, path, allow_missing=True)
+
+    mount_ai_routes(
+        app, db_api_base, verify_secret, write_permission_required,
+        check_ai_write_trust, ai_album_paths, ai_catalog_metadata,
+    )
 
     class DigikamConfigReq(BaseModel):
         database_path: str

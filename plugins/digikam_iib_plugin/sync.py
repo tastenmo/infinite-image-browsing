@@ -46,7 +46,13 @@ def _face_records(dk, image):
             prop in tag.properties for prop in ("person", "unknownPerson", "unconfirmedPerson", "ignoredPerson")
         ):
             continue
-        faces.append({"person": tag.hierarchicalname(), "kind": kind, "region": _region(value)})
+        faces.append({
+            "person": tag.hierarchicalname(), "kind": kind, "region": _region(value),
+            "confirmed": (
+                kind == "tagRegion" and "person" in tag.properties
+                and not any(prop in tag.properties for prop in ("unknownPerson", "unconfirmedPerson", "ignoredPerson"))
+            ),
+        })
     return faces
 
 
@@ -67,8 +73,9 @@ def _metadata(dk, image):
                 persons.append(tag.hierarchicalname())
 
     faces = _face_records(dk, image)
+    position = image.position
     for face in faces:
-        if face["person"] not in persons and face["kind"] == "tagRegion":
+        if face["person"] not in persons and face["confirmed"]:
             persons.append(face["person"])
     return {
         "tags": sorted(set(tags)),
@@ -84,6 +91,10 @@ def _metadata(dk, image):
             for (language, author), (value, date) in image.captions.items()
         ],
         "faces": faces,
+        "position": (
+            {"latitude": position[0], "longitude": position[1], "altitude": position[2]}
+            if position is not None else None
+        ),
     }
 
 

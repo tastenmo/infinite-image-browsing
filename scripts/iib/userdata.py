@@ -7,7 +7,8 @@ Why this module exists
 1. derived index   — image rows, parsed exif cache, prompt tags, embeddings;
 2. caches          — cluster/title caches, cover cache, trend stats;
 3. user data       — custom tags (favorites), tag colors, scan roots + aliases,
-                     app settings / workspace snapshots, manually edited prompts.
+                     app settings / workspace snapshots, manually edited prompts,
+                     local AI results and their model provenance.
 
 Only (3) is irreplaceable.  Deleting `iib.db` and rebuilding the index restores
 (1) from the image files themselves (embeddings can be recomputed too).  A full
@@ -35,6 +36,11 @@ from sqlite3 import Connection
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from scripts.iib.db.datamodel import UserTagPending, commit_with_retry
+from scripts.iib.ai_results import (
+    AI_TAG_TYPE, AI_CAPTION_TAG_TYPE, AI_STARS_TAG_TYPE,
+    create_table as create_ai_result_table, list_results as list_ai_results,
+    save_result as save_ai_result, validate_result as validate_ai_result,
+)
 from scripts.iib.logger import logger
 
 # Bump when the document shape changes in an incompatible way.
@@ -57,6 +63,8 @@ DERIVED_TAG_TYPES = {
     "Postprocess upscaler",
     "Refiner",
     "Hires upscaler",
+    AI_CAPTION_TAG_TYPE,
+    AI_STARS_TAG_TYPE,
 }
 
 # global_setting rows that are derived caches rather than user settings.
@@ -394,6 +402,7 @@ def _begin_immediate(conn: Connection) -> None:
 
 def export_user_data(conn: Connection) -> Dict[str, Any]:
     """Collect all irreplaceable user data into a JSON-serializable document."""
+    ai_results = list_ai_results(conn)
     types = sorted(DERIVED_TAG_TYPES)
     type_ph = ",".join("?" * len(types))
 
@@ -486,6 +495,7 @@ def export_user_data(conn: Connection) -> Dict[str, Any]:
         "tagged_images": tagged_images,
         "prompt_edits": prompt_edits,
         "pending_tags": pending_tags,
+        "ai_results": ai_results,
         "summary": {
             "tags": len(tags),
             "tagged_images": len(tagged_images),
@@ -494,6 +504,7 @@ def export_user_data(conn: Connection) -> Dict[str, Any]:
             "extra_paths": len(extra_paths),
             "prompt_edits": len(prompt_edits),
             "pending_tags": len(pending_tags),
+            "ai_results": len(ai_results),
         },
     }
 
@@ -563,6 +574,21 @@ def import_user_data(
     extra_paths_in = _normalize_extra_paths(data.get("extra_paths"))
     prompt_edits_in = _normalize_prompt_edits(data.get("prompt_edits"))
     pending_in = _normalize_pending_tags(data.get("pending_tags"))
+    raw_ai_results = data.get("ai_results", [])
+    if not isinstance(raw_ai_results, list):
+        raise UserDataError("Invalid AI results: expected a list.")
+    try:
+        ai_results_in = [validate_ai_result(item) for item in raw_ai_results]
+    except (ValueError, TypeError) as exc:
+        raise UserDataError(f"Invalid AI result: {exc}") from exc
+    object_paths = {item["path"] for item in ai_results_in if item["task"] == "objects"}
+    for entry in tagged_in:
+        if os.path.normpath(entry["path"]) in object_paths:
+            entry["tags"] = [tag for tag in entry["tags"] if tag[1] != AI_TAG_TYPE]
+    pending_in = [
+        item for item in pending_in
+        if not (os.path.normpath(item["path"]) in object_paths and item["type"] == AI_TAG_TYPE)
+    ]
     source = data.get("source")
 
     stats: Dict[str, Any] = {
@@ -581,7 +607,16 @@ def import_user_data(
         "extra_paths": {"added": 0, "updated": 0, "skipped": 0, "invalid": 0},
         "prompt_edits": {"applied": 0, "skipped": 0, "unmatched": 0},
         "unmatched_paths_sample": [],
+        "ai_results": {"added": 0, "updated": 0, "skipped": 0},
     }
+    existing_ai = {(r["path"], r["task"]) for r in list_ai_results(conn)}
+    for result in ai_results_in:
+        key = (result["path"], result["task"])
+        if key in existing_ai:
+            stats["ai_results"]["updated" if overwrite else "skipped"] += 1
+        else:
+            stats["ai_results"]["added"] += 1
+            existing_ai.add(key)
 
     existing_tags = _existing_tags(conn)
     existing_settings = _existing_setting_names(conn)
@@ -701,7 +736,11 @@ def import_user_data(
     affected_tag_ids: Set[int] = set()
     try:
         _begin_immediate(conn)
+        if ai_results_in:
+            create_ai_result_table(conn)
         with closing(conn.cursor()) as cur:
+            for result in ai_results_in:
+                save_ai_result(conn, result, overwrite=overwrite)
             for name, tag_type, color in tag_create:
                 tag_id = _get_or_create_tag(cur, name, tag_type, color)
                 if tag_id is not None:

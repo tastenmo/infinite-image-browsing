@@ -1,1 +1,0 @@
-import{d as t,o as a,j as n,c,ce as s,n as _}from"./index-4226351e.js";const o={class:"img-sli-container"},i=t({__name:"ImgSliPagePane",props:{paneIdx:{},tabIdx:{},left:{},right:{}},setup(e){return(l,r)=>(a(),n("div",o,[c(s,{left:e.left,right:e.right},null,8,["left","right"])]))}});const g=_(i,[["__scopeId","data-v-ec71de83"]]);export{g as default};

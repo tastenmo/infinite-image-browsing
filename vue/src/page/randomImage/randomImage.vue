@@ -10,6 +10,7 @@ import { identity } from '@vueuse/core'
 import fullScreenContextMenu from '@/page/fileTransfer/fullScreenContextMenu.vue'
 import { openTiktokViewWithFiles } from '@/util/tiktokHelper'
 import MultiSelectKeep from '@/components/MultiSelectKeep.vue'
+import LocalAiPanel from '@/components/LocalAiPanel.vue'
 
 import { LeftCircleOutlined, RightCircleOutlined } from '@/icon'
 import { copy2clipboardI18n } from '@/util'
@@ -100,7 +101,9 @@ const onContextMenuClickU: typeof onContextMenuClick = async (e, file, idx) => {
 <template>
   <div class="container" ref="stackViewEl">
     <MultiSelectKeep :show="!!multiSelectedIdxs.length || g.keepMultiSelect" @clear-all-selected="onClearAllSelected"
-      @select-all="onSelectAll" @reverse-select="onReverseSelect" />
+      @select-all="onSelectAll" @reverse-select="onReverseSelect">
+      <LocalAiPanel :paths="multiSelectedIdxs.map(idx => images[idx]).filter(file => file?.type === 'file').map(file => file.fullpath)" />
+    </MultiSelectKeep>
     <div class="refresh-button">
       <a-button 
         @click="fetch" 
